@@ -3,6 +3,7 @@ import pdfplumber
 import os
 import json
 import re
+import html
 from groq import Groq
 
 st.set_page_config(
@@ -152,10 +153,18 @@ Be specific. Skills should be concrete technologies, tools, or competencies."""
         temperature=0.3,
         max_tokens=1024,
     )
-    raw = response.choices[0].message.content.strip()
+    return parse_llm_json(response.choices[0].message.content)
+
+
+def parse_llm_json(raw: str) -> dict:
+    """Parse the model's JSON answer, tolerating markdown code fences."""
+    raw = raw.strip()
     raw = re.sub(r"^```(?:json)?\s*", "", raw)
     raw = re.sub(r"\s*```$", "", raw)
-    return json.loads(raw)
+    data = json.loads(raw)
+    score = int(data.get("match_score", 0))
+    data["match_score"] = max(0, min(100, score))
+    return data
 
 
 def score_class(score: int) -> str:
@@ -243,7 +252,7 @@ with col_right:
 
         st.markdown('<div class="section-card"><h3>✅ Matching Skills</h3>', unsafe_allow_html=True)
         if matching:
-            chips_html = "".join(f'<span class="chip chip-match">{s}</span>' for s in matching)
+            chips_html = "".join(f'<span class="chip chip-match">{html.escape(str(s))}</span>' for s in matching)
             st.markdown(f'<div class="chips">{chips_html}</div>', unsafe_allow_html=True)
         else:
             st.markdown("<p style='color:#7a7974;font-size:0.9rem'>No strong matches found.</p>", unsafe_allow_html=True)
@@ -251,14 +260,14 @@ with col_right:
 
         st.markdown('<div class="section-card"><h3>⚠️ Gap / Missing Skills</h3>', unsafe_allow_html=True)
         if missing:
-            chips_html = "".join(f'<span class="chip chip-missing">{s}</span>' for s in missing)
+            chips_html = "".join(f'<span class="chip chip-missing">{html.escape(str(s))}</span>' for s in missing)
             st.markdown(f'<div class="chips">{chips_html}</div>', unsafe_allow_html=True)
         else:
             st.markdown("<p style='color:#7a7974;font-size:0.9rem'>No significant gaps detected.</p>", unsafe_allow_html=True)
         st.markdown('</div>', unsafe_allow_html=True)
 
         st.markdown('<div class="section-card"><h3>💡 AI Recommendation</h3>', unsafe_allow_html=True)
-        st.markdown(f'<div class="rec-box">{rec}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="rec-box">{html.escape(str(rec))}</div>', unsafe_allow_html=True)
         st.markdown('</div>', unsafe_allow_html=True)
 
     else:

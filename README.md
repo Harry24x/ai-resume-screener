@@ -1,5 +1,7 @@
 # CV PRO Ai
 
+**[Live demo](https://ai-resume-screener-qs5gy9qzpq3thvquzxnj5u.streamlit.app/)** (it may take a moment to wake up)
+
 Check your own CV against a job advert, in English or German. For each requirement the app says
 whether your CV shows it, partly shows it or does not show it, and keeps the CV line that proves it.
 

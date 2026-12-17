@@ -59,7 +59,9 @@ section[data-testid="stSidebar"][aria-expanded="false"] { min-width: 0 !importan
 
 /* top bar */
 .st-key-topbar { position: sticky; top: 0; z-index: 20; background: var(--canvas);
-  border-bottom: 1px solid var(--line); min-height: 56px; padding: 8px 32px; }
+  border-bottom: 1px solid var(--line); min-height: 56px;
+  /* Top space keeps the buttons clear of Streamlit Cloud's Fork and menu icons. */
+  padding: 56px 32px 8px; }
 .st-key-topbar [data-testid="stColumn"]:nth-child(2) [data-testid="stElementContainer"] { margin: 0 auto; width: auto; }
 .st-key-topbar [data-testid="stColumn"]:nth-child(3) [data-testid="stElementContainer"] { margin-left: auto; width: auto; }
 .page-title strong { display: block; font-size: 20px; font-weight: 600; white-space: nowrap;
@@ -149,7 +151,6 @@ section[data-testid="stSidebar"][aria-expanded="false"] { min-width: 0 !importan
 
 @media (max-width: 800px) {
   .st-key-topbar, .st-key-split, .st-key-report { padding-left: 16px; padding-right: 16px; }
-  .st-key-topbar { padding-top: 40px; }
   .st-key-split textarea { height: 260px !important; }
   .sides, .checks { grid-template-columns: 1fr; }
   .item { flex-wrap: wrap; white-space: normal; }

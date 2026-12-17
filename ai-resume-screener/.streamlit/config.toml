@@ -1,0 +1,22 @@
+[client]
+toolbarMode = "minimal"
+showErrorDetails = "none"  # never show code or tracebacks to visitors
+
+# Fonts are served from static/, so no visitor data goes to a font service.
+[server]
+enableStaticServing = true
+maxUploadSize = 5  # MB; a CV is far smaller
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
+font = "-apple-system, BlinkMacSystemFont, Inter, sans-serif"
+primaryColor = "#007AFF"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#FBFBFD"
+textColor = "#1D1D1F"
+borderColor = "#E5E5EA"
+showWidgetBorder = true
+baseRadius = "6px"

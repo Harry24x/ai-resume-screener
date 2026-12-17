@@ -1,0 +1,4 @@
+Jo Fictional
+Attended a two-hour Docker introduction talk.
+Wrote unit tests with pytest for a parser.
+Languages: English C1

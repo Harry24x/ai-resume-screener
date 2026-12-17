@@ -1,0 +1,43 @@
+# AWS SAM template. Read DEPLOY.md before using it: deploying can cost money.
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: CV PRO Ai API
+
+Parameters:
+  GroqApiKey:
+    Type: String
+    NoEcho: true
+    MinLength: 1
+  ApiKey:
+    Type: String
+    NoEcho: true
+    MinLength: 20
+    Description: Callers send this in the X-API-Key header
+
+Resources:
+  Api:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      MemorySize: 512
+      Timeout: 90
+      Environment:
+        Variables:
+          GROQ_API_KEY: !Ref GroqApiKey
+          API_KEY: !Ref ApiKey
+      # A public address; api.py rejects requests without the key.
+      FunctionUrlConfig:
+        AuthType: NONE
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: .
+
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${Api}
+      RetentionInDays: 7
+
+Outputs:
+  Url:
+    Value: !GetAtt ApiUrl.FunctionUrl

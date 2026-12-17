@@ -1,0 +1,3 @@
+Kim Example
+Deployed a web app on Azure Functions with Cosmos DB.
+Planning to learn AWS next year.

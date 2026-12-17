@@ -1,0 +1,8 @@
+# Secrets must never be committed, from any folder
+.env
+.env.*
+!.env.example
+secrets.toml
+*.pem
+*.key
+__pycache__/

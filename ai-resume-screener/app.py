@@ -1,290 +1,295 @@
+"""Streamlit page. It only collects input and shows the report."""
+
+import io
+import logging
+import uuid
+from contextlib import contextmanager
+from datetime import date
+from pathlib import Path
+
 import streamlit as st
-import pdfplumber
-import os
-import json
-import re
-import html
-from groq import Groq
 
-st.set_page_config(
-    page_title="AI Resume Screener",
-    page_icon="🎯",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
+import browser_history
+import page_parts
+from screener import usage_limits
+from screener.layout_checks import analyse
+from screener.read_cv_file import extract_text
+from screener.errors import ScreenerError
+from screener.api_key import groq_key
+from screener.groq_client import GroqLLM
+from screener.fit_check import check_fit
+from screener.wording_suggestions import candidates, suggest
+from screener.data_models import Report, Result
+from screener.cv_sections import section_of
 
-st.markdown("""
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
-  html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
-  #MainMenu, footer, header { visibility: hidden; }
-  .stApp { background: #f7f6f2; }
-  .hero {
-    background: linear-gradient(135deg, #01696f 0%, #0c4e54 100%);
-    border-radius: 16px;
-    padding: 2.5rem 2rem;
-    margin-bottom: 2rem;
-    color: #fff;
-    text-align: center;
-  }
-  .hero h1 { font-size: 2rem; font-weight: 700; margin: 0 0 0.5rem; letter-spacing: -0.02em; }
-  .hero p  { font-size: 1rem; opacity: 0.85; margin: 0; }
-  .section-card {
-    background: #fff;
-    border-radius: 12px;
-    padding: 1.5rem;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.06);
-    margin-bottom: 1.5rem;
-  }
-  .section-card h3 {
-    font-size: 0.875rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: #7a7974;
-    margin: 0 0 1rem;
-  }
-  .score-badge {
-    border-radius: 12px;
-    padding: 2rem;
-    text-align: center;
-    color: #fff;
-    margin-bottom: 1.5rem;
-  }
-  .score-badge .score-num { font-size: 3.5rem; font-weight: 700; line-height: 1; }
-  .score-badge .score-lbl { font-size: 0.9rem; opacity: 0.9; margin-top: 0.25rem; }
-  .score-green  { background: linear-gradient(135deg, #437a22, #2e5c10); }
-  .score-yellow { background: linear-gradient(135deg, #d19900, #b07a00); }
-  .score-red    { background: linear-gradient(135deg, #a12c7b, #7d1e5e); }
-  .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
-  .chip { padding: 0.3rem 0.75rem; border-radius: 999px; font-size: 0.8rem; font-weight: 500; }
-  .chip-match   { background: #d4dfcc; color: #1e3f0a; }
-  .chip-missing { background: #e0ced7; color: #561740; }
-  .rec-box {
-    background: #f3f0ec;
-    border-left: 3px solid #01696f;
-    border-radius: 0 8px 8px 0;
-    padding: 1rem 1.25rem;
-    font-size: 0.95rem;
-    line-height: 1.7;
-    color: #28251d;
-  }
-  .footer { text-align: center; padding: 2rem 0 1rem; font-size: 0.8rem; color: #7a7974; }
-  .footer a { color: #01696f; text-decoration: none; font-weight: 500; }
-  .footer a:hover { text-decoration: underline; }
-  [data-testid="stFileUploader"] {
-    background: #f9f8f5;
-    border-radius: 10px;
-    border: 2px dashed #d4d1ca;
-    padding: 0.5rem;
-  }
-  .stButton > button {
-    background: #01696f !important;
-    color: #fff !important;
-    border: none !important;
-    border-radius: 8px !important;
-    padding: 0.6rem 1.5rem !important;
-    font-weight: 600 !important;
-    font-size: 0.95rem !important;
-    width: 100%;
-    transition: background 0.2s;
-  }
-  .stButton > button:hover { background: #0c4e54 !important; }
-  .stTextArea textarea {
-    border-radius: 8px !important;
-    border: 1px solid #d4d1ca !important;
-    font-family: 'Inter', sans-serif !important;
-    font-size: 0.9rem !important;
-  }
-</style>
-""", unsafe_allow_html=True)
+HERE = Path(__file__).parent
+STYLE = (HERE / "layout.css").read_text(encoding="utf-8")
+state = st.session_state
+log = logging.getLogger(__name__)
 
 
 def get_api_key() -> str:
     try:
         return st.secrets["GROQ_API_KEY"]
     except Exception:
-        pass
+        return groq_key()
+
+
+def find(entry_id: str | None) -> dict | None:
+    return next((e for e in browser_history.entries() if e["id"] == entry_id), None)
+
+
+def new_llm() -> GroqLLM:
+    """A client for one click, counted against the usage usage_limits."""
+    key = get_api_key()
+    if not key:
+        raise ScreenerError("GROQ_API_KEY is not set. See the README.")
+    usage_limits.take(state.setdefault("recent_uses", []))
+    return GroqLLM(key)
+
+
+@contextmanager
+def shown_errors():
+    """Turns a failure into a message on the page, without internal details."""
     try:
-        from dotenv import load_dotenv
-        load_dotenv()
-    except ImportError:
-        pass
-    return os.getenv("GROQ_API_KEY", "")
+        yield
+    except ScreenerError as exc:
+        state.error = str(exc)
+    except Exception as exc:
+        log.error("Unexpected error: %s", type(exc).__name__)  # no CV text in logs
+        state.error = "Something went wrong. Please try again."
 
 
-def extract_pdf_text(uploaded_file) -> str:
-    text_parts = []
-    with pdfplumber.open(uploaded_file) as pdf:
-        for page in pdf.pages:
-            page_text = page.extract_text()
-            if page_text:
-                text_parts.append(page_text)
-    return "\n".join(text_parts)
+# --- actions -----------------------------------------------------------------
+
+def read_cv() -> None:
+    """Reads a new upload once, locally, and keeps it while the views change."""
+    upload = state[f"upload{state.get('upload_round', 0)}"]
+    state.pop("cv", None)
+    state.pop("error", None)
+    if upload is None:
+        return
+    data = upload.getvalue()
+    try:
+        text = extract_text(io.BytesIO(data), upload.name)
+    except ScreenerError as exc:
+        # Size and page limits keep their own wording.
+        specific = "more than" in str(exc) or "too large" in str(exc)
+        state.error = str(exc) if specific else page_parts.UNREADABLE
+        state.upload_round = state.get("upload_round", 0) + 1
+        return
+    try:
+        info = analyse(io.BytesIO(data), upload.name, text)
+    except Exception as exc:
+        log.warning("Layout checks failed: %s", type(exc).__name__)
+        info = {"pages": None, "checks": []}
+    state.cv = {"name": upload.name, "size": len(data), "text": text, "ats": info}
 
 
-def analyse_resume(cv_text: str, job_desc: str, api_key: str) -> dict:
-    client = Groq(api_key=api_key)
-    system_prompt = """You are an expert technical recruiter and career coach.
-Analyse the provided CV against the job description and return a JSON object
-with EXACTLY these keys (no extra keys, no markdown fences):
-
-{
-  "match_score": <integer 0-100>,
-  "matching_skills": [<string>, ...],
-  "missing_skills": [<string>, ...],
-  "recommendation": "<two to three sentence paragraph>"
-}
-
-Be specific. Skills should be concrete technologies, tools, or competencies."""
-
-    user_prompt = f"""## CV
-{cv_text[:6000]}
-
-## Job Description
-{job_desc[:3000]}"""
-
-    response = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user",   "content": user_prompt},
-        ],
-        temperature=0.3,
-        max_tokens=1024,
-    )
-    return parse_llm_json(response.choices[0].message.content)
+def remove_cv() -> None:
+    state.pop("cv", None)
+    state.upload_round = state.get("upload_round", 0) + 1
 
 
-def parse_llm_json(raw: str) -> dict:
-    """Parse the model's JSON answer, tolerating markdown code fences."""
-    raw = raw.strip()
-    raw = re.sub(r"^```(?:json)?\s*", "", raw)
-    raw = re.sub(r"\s*```$", "", raw)
-    data = json.loads(raw)
-    score = int(data.get("match_score", 0))
-    data["match_score"] = max(0, min(100, score))
-    return data
+def keep_job() -> None:
+    state.job_text = state.job_widget
 
 
-def score_class(score: int) -> str:
-    if score >= 70:
-        return "score-green"
-    elif score >= 40:
-        return "score-yellow"
-    return "score-red"
+def keep_name() -> None:
+    state.name_text = state.name_widget
 
 
-def score_label(score: int) -> str:
-    if score >= 70:
-        return "Strong Match ✅"
-    elif score >= 40:
-        return "Partial Match ⚠️"
-    return "Weak Match ❌"
+def new_comparison() -> None:
+    for key in ("current", "job_text", "error"):
+        state.pop(key, None)
+    state.view = "Input"
 
 
-st.markdown("""
-<div class="hero">
-  <h1>🎯 AI Resume Screener</h1>
-  <p>Upload a CV and paste a job description — get an instant AI-powered match analysis.</p>
-</div>
-""", unsafe_allow_html=True)
+def open_entry(entry_id: str) -> None:
+    state.current = entry_id
+    state.view = "Report"
+    state.pop("error", None)
 
-col_left, col_right = st.columns([1, 1], gap="large")
 
-with col_left:
-    st.markdown('<div class="section-card"><h3>📄 Upload CV (PDF)</h3>', unsafe_allow_html=True)
-    uploaded_cv = st.file_uploader("", type=["pdf"], label_visibility="collapsed")
-    st.markdown('</div>', unsafe_allow_html=True)
+def clear_history() -> None:
+    state.history = []
+    state.pop("current", None)
 
-    st.markdown('<div class="section-card"><h3>💼 Job Description</h3>', unsafe_allow_html=True)
-    job_description = st.text_area(
-        "",
-        placeholder="Paste the full job description here…",
-        height=260,
-        label_visibility="collapsed",
-    )
-    st.markdown('</div>', unsafe_allow_html=True)
 
-    analyse_btn = st.button("⚡ Analyse Match", use_container_width=True)
+def start_check() -> None:
+    state.running = True
+    state.pop("error", None)
 
-with col_right:
-    if analyse_btn:
-        if not uploaded_cv:
-            st.error("Please upload a CV PDF first.")
-            st.stop()
-        if not job_description.strip():
-            st.error("Please paste a job description.")
-            st.stop()
 
-        api_key = get_api_key()
-        if not api_key:
-            st.error("🔑 GROQ_API_KEY not found. Add it to your .env file.")
-            st.stop()
+def run_check() -> None:
+    cv = state.cv
+    try:
+        with shown_errors():
+            if not state.get("job_text", "").strip():
+                raise ScreenerError("Please paste the job ad.")
+            report = check_fit(cv["text"], state.job_text, new_llm(), name=state.get("name_text", ""))
+            for result in report.results:
+                if result.quote:
+                    result.found_in = section_of(result.quote, cv["text"])
+            entry = {"id": uuid.uuid4().hex[:8], "date": date.today().strftime("%d %b %Y"),
+                     "title": report.title or "Untitled role", "company": report.company,
+                     "report": report.model_dump(), "ats": cv["ats"], "rewrites": None,
+                     "wording": [r.model_dump() for r in candidates(report, cv["text"])]}
+            browser_history.add(entry)
+            state.current = entry["id"]
+            state.next_view = "Report"
+    finally:
+        state.running = False
 
-        with st.spinner("🤖 AI is analysing your CV…"):
-            try:
-                cv_text = extract_pdf_text(uploaded_cv)
-                if not cv_text.strip():
-                    st.error("Could not extract text from the PDF. Make sure it is not a scanned image.")
-                    st.stop()
-                result = analyse_resume(cv_text, job_description, api_key)
-            except json.JSONDecodeError:
-                st.error("The AI returned an unexpected format. Please try again.")
-                st.stop()
-            except Exception as e:
-                st.error(f"Error: {e}")
-                st.stop()
 
-        score    = result.get("match_score", 0)
-        matching = result.get("matching_skills", [])
-        missing  = result.get("missing_skills", [])
-        rec      = result.get("recommendation", "")
+def make_suggestions(entry_id: str) -> None:
+    entry = find(entry_id)
+    state.pop("error", None)
+    with shown_errors():
+        items = [Result.model_validate(w) for w in entry["wording"]]
+        entry["rewrites"] = suggest(items, new_llm())
 
-        cls = score_class(score)
-        lbl = score_label(score)
-        st.markdown(f"""
-        <div class="score-badge {cls}">
-          <div class="score-num">{score}%</div>
-          <div class="score-lbl">{lbl}</div>
-        </div>
-        """, unsafe_allow_html=True)
 
-        st.markdown('<div class="section-card"><h3>✅ Matching Skills</h3>', unsafe_allow_html=True)
-        if matching:
-            chips_html = "".join(f'<span class="chip chip-match">{html.escape(str(s))}</span>' for s in matching)
-            st.markdown(f'<div class="chips">{chips_html}</div>', unsafe_allow_html=True)
+def decide(entry_id: str, index: int, choice: str) -> None:
+    find(entry_id)["rewrites"][index]["state"] = choice
+
+
+# --- page --------------------------------------------------------------------
+
+def sidebar() -> None:
+    entries = browser_history.entries()
+    with st.sidebar:
+        st.html(page_parts.wordmark())
+        st.toggle("Dark mode", key="dark")
+        st.html(page_parts.tiles(entries))
+        st.html(page_parts.label("Recent matches"))
+        if not entries:
+            st.html('<p class="hint">Your comparisons appear here. They stay in this browser.</p>')
+        badges = []
+        for e in entries:
+            key = f"h_{e['id']}"
+            title = page_parts.plain_label(e["title"]) or "Untitled role"
+            sub = " · ".join(filter(None, [page_parts.plain_label(e["company"]), page_parts.plain_label(e["date"])]))
+            st.button(f"**{title}**  \n{sub}", key=key, width="stretch", on_click=open_entry,
+                      args=(e["id"],), type="primary" if e["id"] == state.get("current") else "secondary")
+            badges.append(f'.st-key-{key} button::after {{ content: "{int(e["report"]["score"])}%"; }}')
+        if badges:
+            st.html(f"<style>{''.join(badges)}</style>")
+        if entries:
+            st.button("Clear history", key="clear", type="tertiary", on_click=clear_history)
+        st.button("+ New Comparison", key="new", width="stretch", on_click=new_comparison)
+
+
+def top_bar(entry: dict | None) -> str:
+    with st.container(key="topbar"):
+        left, middle, right = st.columns([1, 1, 1], vertical_alignment="center")
+        if entry:
+            left.html(page_parts.title_block(entry["title"], "Saved in this browser"))
         else:
-            st.markdown("<p style='color:#7a7974;font-size:0.9rem'>No strong matches found.</p>", unsafe_allow_html=True)
-        st.markdown('</div>', unsafe_allow_html=True)
-
-        st.markdown('<div class="section-card"><h3>⚠️ Gap / Missing Skills</h3>', unsafe_allow_html=True)
-        if missing:
-            chips_html = "".join(f'<span class="chip chip-missing">{html.escape(str(s))}</span>' for s in missing)
-            st.markdown(f'<div class="chips">{chips_html}</div>', unsafe_allow_html=True)
+            left.html(page_parts.title_block("New comparison", "Not saved yet"))
+        view = middle.segmented_control("View", ["Input", "Report"], key="view",
+                                        required=True, label_visibility="collapsed")
+        if view == "Report" and entry:
+            right.download_button("Export", page_parts.export_text(entry), file_name="cv-pro-ai-report.txt",
+                                  key="export", on_click="ignore")
         else:
-            st.markdown("<p style='color:#7a7974;font-size:0.9rem'>No significant gaps detected.</p>", unsafe_allow_html=True)
-        st.markdown('</div>', unsafe_allow_html=True)
+            right.button("Compare Match", key="compare", type="primary", on_click=start_check,
+                         disabled=state.get("running", False) or "cv" not in state)
+    return view
 
-        st.markdown('<div class="section-card"><h3>💡 AI Recommendation</h3>', unsafe_allow_html=True)
-        st.markdown(f'<div class="rec-box">{html.escape(str(rec))}</div>', unsafe_allow_html=True)
-        st.markdown('</div>', unsafe_allow_html=True)
 
+def input_view() -> None:
+    with st.container(key="split"):
+        left, right = st.columns(2)
+        with left:
+            text = state.get("job_text", "")
+            words = len(text.split())
+            st.html(page_parts.pane_head("Job Description", f"{words} words" if words else ""))
+            st.text_area("Job description", value=text, key="job_widget", on_change=keep_job,
+                         placeholder="Paste the job ad here.", label_visibility="collapsed")
+        with right:
+            st.html(page_parts.pane_head("Your CV", "PDF or Word"))
+            cv = state.get("cv")
+            if cv:
+                st.html(page_parts.file_card(cv["name"], cv["size"], cv["ats"]["pages"]))
+                st.button("Remove", key="remove", on_click=remove_cv)
+            else:
+                st.file_uploader("Drop PDF CV here", type=["pdf", "docx"], on_change=read_cv,
+                                 key=f"upload{state.get('upload_round', 0)}",
+                                 label_visibility="collapsed")
+            st.text_input("Name, optional", value=state.get("name_text", ""), key="name_widget",
+                          on_change=keep_name, placeholder="Removed before sending")
+
+
+def diff_view(entry: dict) -> None:
+    if entry["rewrites"] is None:
+        if not entry["wording"]:
+            st.html(page_parts.message("Nothing to rephrase. Missing skills and lower levels cannot be "
+                               "fixed by wording."))
+            return
+        st.button("Suggest wording", key="suggest", type="primary",
+                  on_click=make_suggestions, args=(entry["id"],))
+        return
+    for i, rewrite in enumerate(entry["rewrites"]):
+        choice = rewrite.get("state")
+        if choice == "dismissed":
+            continue
+        with st.container(key=f"diff_{i}"):
+            st.html(page_parts.diff_card(rewrite))
+            if choice == "accepted":
+                st.caption("Accepted. Copy it into your CV.")
+                st.code(rewrite["suggestion"], language=None, wrap_lines=True)
+            elif rewrite["suggestion"]:
+                with st.container(horizontal=True):
+                    st.button("Accept", key=f"yes{i}", on_click=decide, args=(entry["id"], i, "accepted"))
+                    st.button("Dismiss", key=f"no{i}", on_click=decide, args=(entry["id"], i, "dismissed"))
+    if all(w.get("state") == "dismissed" for w in entry["rewrites"]):
+        st.html(page_parts.message("All suggestions dismissed."))
+
+
+def report_view(entry: dict) -> None:
+    report = Report.model_validate(entry["report"])
+    with st.container(key="report"):
+        st.html(page_parts.hero(report))
+        tab = st.segmented_control("Section", ["Overview", "Inline Diff", "ATS Integrity"],
+                                   default="Overview", key="tab", required=True,
+                                   label_visibility="collapsed")
+        if tab == "Overview":
+            st.html(page_parts.overview(report))
+        elif tab == "Inline Diff":
+            diff_view(entry)
+        else:
+            st.html(page_parts.ats_grid(entry["ats"]))
+        st.html(page_parts.footnote(report))
+
+
+def main() -> None:
+    st.set_page_config(page_title="CV PRO Ai", page_icon=str(HERE / "static" / "icon.png"),
+                       layout="wide", initial_sidebar_state="expanded")
+    dark = "dark" if state.get("dark") else "light"
+    st.html(f"<style>{STYLE}{(HERE / ('theme_' + dark + '.css')).read_text(encoding='utf-8')}</style>")
+    state.setdefault("view", "Input")
+    if "next_view" in state:
+        state.view = state.pop("next_view")
+
+    sidebar()
+    entry = find(state.get("current"))
+    view = top_bar(entry)
+
+    if "error" in state:
+        st.html(page_parts.message(state.error, "error"))
+    if state.get("running"):
+        st.html(page_parts.checking())
+        run_check()
+        st.rerun()
+    elif view == "Input":
+        input_view()
+    elif entry:
+        report_view(entry)
     else:
-        st.markdown("""
-        <div style="height:100%;display:flex;align-items:center;justify-content:center;
-                    flex-direction:column;gap:1rem;color:#7a7974;text-align:center;padding:4rem 2rem;">
-          <div style="font-size:3rem;">🎯</div>
-          <div style="font-size:1rem;font-weight:500;">Results will appear here</div>
-          <div style="font-size:0.875rem;max-width:28ch;line-height:1.6;">
-            Upload a PDF CV and paste a job description, then click Analyse Match.
-          </div>
-        </div>
-        """, unsafe_allow_html=True)
+        st.html(page_parts.message("No report yet. Add a job ad and your CV, then press Compare Match."))
 
-st.markdown("""
-<div class="footer">
-  Built by <a href="https://www.linkedin.com/in/harmanbhangu" target="_blank">Harman Bhangu</a>
-  &nbsp;·&nbsp; Powered by Groq + Llama 3 · Streamlit
-</div>
-""", unsafe_allow_html=True)
+    browser_history.sync()
+
+
+main()

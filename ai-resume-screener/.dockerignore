@@ -1,0 +1,7 @@
+*
+!requirements-core.txt
+!requirements-api.txt
+!screener
+!api.py
+!lambda_handler.py
+**/__pycache__

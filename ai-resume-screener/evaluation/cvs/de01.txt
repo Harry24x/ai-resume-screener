@@ -1,0 +1,4 @@
+Toni Muster
+Kenntnisse: Java, Spring Boot, PostgreSQL
+Entwicklung einer REST-Schnittstelle im Studienprojekt.
+Sprachen: Deutsch C1, Englisch B2

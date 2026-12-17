@@ -1,0 +1,3 @@
+Nele Probe
+Aufbau einer CI-Pipeline mit GitHub Actions.
+Container mit Docker erstellt und lokal betrieben.

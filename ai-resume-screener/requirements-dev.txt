@@ -1,0 +1,7 @@
+-r requirements.txt
+-r requirements-api.txt
+-r requirements-mcp.txt
+pandas>=2.2
+pytest>=8
+httpx>=0.27
+reportlab>=4

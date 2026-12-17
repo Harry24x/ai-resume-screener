@@ -1,0 +1,3 @@
+Kai Beispiel
+Werkstudent im IT-Support, Betreuung von Windows-Rechnern.
+Grundkenntnisse in Python.

@@ -1,0 +1,3 @@
+Mika Demo
+Chatbot mit LangChain und einer Vektordatenbank gebaut.
+Sprachen: Deutsch B1

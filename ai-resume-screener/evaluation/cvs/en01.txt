@@ -1,0 +1,4 @@
+Sam Sample
+Skills: Python, Flask, SQL
+Built a REST API with Flask for a university library.
+Used Git and GitHub in a team of three.

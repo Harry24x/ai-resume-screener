@@ -1,0 +1,3 @@
+Lee Madeup
+Frontend projects in JavaScript and React.
+Styled pages with Tailwind CSS.

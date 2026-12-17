@@ -1,4 +1,5 @@
-streamlit>=1.35.0
-groq>=0.9.0
-pdfplumber>=0.11.0
-python-dotenv>=1.0.0
+-r requirements-core.txt
+# Pinned: layout.css relies on the page structure of this version.
+streamlit==1.68.0
+# Only the page uses it, for the rewrite suggestions.
+langgraph>=1.3,<2
